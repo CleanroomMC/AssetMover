@@ -11,10 +11,15 @@ import com.cleanroommc.assetmover.api.GitHost;
 import com.cleanroommc.assetmover.api.ModSite;
 import com.cleanroommc.assetmover.api.MoveAssetEvent;
 import com.cleanroommc.assetmover.api.SingleAssetRequest;
+import com.cleanroommc.launcherutils.MinecraftDirectory;
+import com.cleanroommc.launcherutils.MojangEndpoints;
+import com.cleanroommc.launcherutils.asset.AssetIndex;
+import com.cleanroommc.launcherutils.manifest.VersionManifest;
+import com.cleanroommc.launcherutils.version.AssetIndexInfo;
+import com.cleanroommc.launcherutils.version.Download;
+import com.cleanroommc.launcherutils.version.VersionJson;
 
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jspecify.annotations.Nullable;
@@ -55,8 +60,6 @@ final class AssetMover implements AssetMoverAPI {
         .toPath()
         .resolve("assetmover");
 
-    private static final String VERSION_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-    private static final String RESOURCES = "https://resources.download.minecraft.net/";
     private static final String MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2";
     private static final int THREADS = Integer.getInteger(
         "cleanroom.asset-mover.threads", Math.max(4, Runtime.getRuntime().availableProcessors() * 2)
@@ -355,7 +358,7 @@ final class AssetMover implements AssetMoverAPI {
     private final class JavaAssets extends Assets {
 
         private final String version;
-        private final Path minecraft = AssetMoverHelper.minecraftDirectory();
+        private final Path minecraft = MinecraftDirectory.current();
 
         JavaAssets(String version) {
             this.version = version;
@@ -372,16 +375,16 @@ final class AssetMover implements AssetMoverAPI {
                 List<CompletableFuture<?>> tasks = new ArrayList<>();
                 Map<String, String> fromJar = new LinkedHashMap<>();
                 pending.forEach((source, destination) -> {
-                    JsonObject object = index.getAsJsonObject(source);
+                    AssetIndex.AssetObject object = index.objects().get(source);
                     if (object == null && source.startsWith("assets/")) {
-                        object = index.getAsJsonObject(source.substring("assets/".length()));
+                        object = index.objects().get(source.substring("assets/".length()));
                     }
                     if (object == null) {
                         fromJar.put(source, destination);
                     } else {
-                        String hash = object.get("hash").getAsString();
+                        AssetIndex.AssetObject found = object;
                         tasks.add(async(() -> {
-                            moveObject(hash, PACK.resolve(destination));
+                            moveObject(found, PACK.resolve(destination));
                             return null;
                         }));
                     }
@@ -398,48 +401,47 @@ final class AssetMover implements AssetMoverAPI {
             }));
         }
 
-        private CompletableFuture<JsonObject> versionJson() {
+        private CompletableFuture<VersionJson> versionJson() {
             Path local = minecraft.resolve("versions").resolve(version).resolve(version + ".json");
             if (Files.exists(local)) {
-                return shared(Arrays.asList("java", version), () -> AssetMoverHelper.json(local));
+                return shared(Arrays.asList("java", version), () -> AssetMoverHelper.json(local, VersionJson.class));
             }
             return shared(
-                Arrays.asList("manifest"), () -> AssetMoverHelper.json(VERSION_MANIFEST, "java")
+                Arrays.asList("manifest"),
+                () -> AssetMoverHelper.json(MojangEndpoints.VERSION_MANIFEST_V2, "java", VersionManifest.class)
             ).thenCompose(manifest -> shared(Arrays.asList("java", version), () -> {
-                for (JsonElement entry : manifest.getAsJsonArray("versions")) {
-                    if (version.equals(entry.getAsJsonObject().get("id").getAsString())) {
-                        return AssetMoverHelper.json(entry.getAsJsonObject().get("url").getAsString(), "java");
-                    }
-                }
-                throw new IOException("Minecraft " + version + " is not in the version manifest");
+                VersionManifest.Entry entry = manifest.find(version).orElseThrow(() -> new IOException("Minecraft " + version + " is not in the version manifest"));
+                return AssetMoverHelper.json(entry.url(), "java", VersionJson.class);
             }));
         }
 
-        private CompletableFuture<JsonObject> assetIndex(JsonObject json) {
-            JsonObject info = json.getAsJsonObject("assetIndex");
-            String id = info.get("id").getAsString();
-            Path local = minecraft.resolve("assets").resolve("indexes").resolve(id + ".json");
-            return shared(Arrays.asList("index", id), () -> {
-                JsonObject index = Files.exists(local) ? AssetMoverHelper.json(local) : AssetMoverHelper.json(info.get("url").getAsString(), "java");
-                return index.getAsJsonObject("objects");
-            });
+        private CompletableFuture<AssetIndex> assetIndex(VersionJson json) {
+            AssetIndexInfo info = json.assetIndex();
+            Path local = minecraft.resolve("assets").resolve("indexes").resolve(info.id() + ".json");
+            return shared(
+                Arrays.asList("index", info.id()),
+                () -> Files.exists(local)
+                    ? AssetMoverHelper.json(local, AssetIndex.class)
+                    : AssetMoverHelper.json(info.url(), "java", AssetIndex.class)
+            );
         }
 
-        private void moveObject(String hash, Path destination) throws IOException {
-            Path local = minecraft.resolve("assets").resolve("objects").resolve(hash.substring(0, 2)).resolve(hash);
+        private void moveObject(AssetIndex.AssetObject object, Path destination) throws IOException {
+            String hash = object.hash();
+            Path local = minecraft.resolve("assets").resolve("objects").resolve(object.path());
             Path file = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", hash)
                 ? local
-                : AssetMoverHelper.download(RESOURCES + hash.substring(0, 2) + "/" + hash, "java");
+                : AssetMoverHelper.download(object.url(), "java");
             AssetMoverHelper.verify(file, "SHA-1", hash);
             AssetMoverHelper.copy(file, destination);
         }
 
-        private CompletableFuture<Path> clientJar(JsonObject json) {
-            JsonObject client = json.getAsJsonObject("downloads").getAsJsonObject("client");
-            String sha1 = client.get("sha1").getAsString();
+        private CompletableFuture<Path> clientJar(VersionJson json) {
+            Download client = json.download(VersionJson.CLIENT);
+            String sha1 = client.sha1();
             Path local = minecraft.resolve("versions").resolve(version).resolve(version + ".jar");
             return shared(Arrays.asList("client", version), () -> {
-                Path jar = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1) ? local : AssetMoverHelper.download(client.get("url").getAsString(), "java");
+                Path jar = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1) ? local : AssetMoverHelper.download(client.url(), "java");
                 AssetMoverHelper.verify(jar, "SHA-1", sha1);
                 return jar;
             });

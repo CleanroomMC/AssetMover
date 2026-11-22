@@ -6,12 +6,12 @@
 package com.cleanroommc.assetmover;
 
 import com.cleanroommc.assetmover.api.GitHost;
+import com.cleanroommc.launcherutils.LauncherGson;
 
 import com.google.common.io.BaseEncoding;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
@@ -25,11 +25,9 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 @ApiStatus.Internal
@@ -48,8 +46,8 @@ public final class AssetMoverHelper {
 
     public static String modrinth(String projectId, String versionId) throws IOException {
         JsonArray files = json(
-            "https://api.modrinth.com/v2/project/" + projectId + "/version/" + versionId,
-            "mod-site"
+            "https://api.modrinth.com/v2/project/" + projectId + "/version/" + versionId, "mod-site",
+            JsonObject.class
         ).getAsJsonArray("files");
         for (JsonElement file : files) {
             if (file.getAsJsonObject().get("primary").getAsBoolean()) {
@@ -93,7 +91,7 @@ public final class AssetMoverHelper {
                 JsonObject release = json(
                     host + "/api/v4/projects/" + URLEncoder.encode(repository, "UTF-8") + "/releases/" +
                         URLEncoder.encode(tag, "UTF-8"),
-                    "git"
+                    "git", JsonObject.class
                 );
                 for (JsonElement element : release.getAsJsonObject("assets").getAsJsonArray("links")) {
                     JsonObject link = element.getAsJsonObject();
@@ -108,15 +106,15 @@ public final class AssetMoverHelper {
         };
     }
 
-    static JsonObject json(String url, String source) throws IOException {
+    static <T> T json(String url, String source, Class<T> type) throws IOException {
         try (Reader reader = new InputStreamReader(open(url, source), StandardCharsets.UTF_8)) {
-            return new JsonParser().parse(reader).getAsJsonObject();
+            return LauncherGson.read(reader, type);
         }
     }
 
-    static JsonObject json(Path file) throws IOException {
+    static <T> T json(Path file, Class<T> type) throws IOException {
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            return new JsonParser().parse(reader).getAsJsonObject();
+            return LauncherGson.read(reader, type);
         }
     }
 
@@ -164,19 +162,6 @@ public final class AssetMoverHelper {
     static void copy(Path from, Path to) throws IOException {
         Files.createDirectories(to.getParent());
         Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING);
-    }
-
-    static Path minecraftDirectory() {
-        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-        String home = System.getProperty("user.home");
-        if (os.contains("win")) {
-            String appData = System.getenv("APPDATA");
-            return Paths.get(appData != null ? appData : home, ".minecraft");
-        }
-        if (os.contains("mac")) {
-            return Paths.get(home, "Library", "Application Support", "minecraft");
-        }
-        return Paths.get(home, ".minecraft");
     }
 
     /**

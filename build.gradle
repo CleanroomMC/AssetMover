@@ -4,6 +4,7 @@ plugins {
     id 'java'
     id 'org.jetbrains.gradle.plugin.idea-ext' version '1.3'
     id 'com.gtnewhorizons.retrofuturagradle' version '2.0.2'
+    id 'com.gradleup.shadow' version '9.0.0-beta12'
     id 'com.cleanroommc.conventions'
 }
 
@@ -25,7 +26,16 @@ minecraft {
     extraRunJvmArguments.add('-ea:com.cleanroommc')
 }
 
+configurations {
+    shade
+    implementation.extendsFrom shade
+}
+
 dependencies {
+    shade ('com.cleanroommc:launcher-utils:1.0.1') {
+        // Minecraft supplies Gson
+        exclude group: 'com.google.code.gson'
+    }
     runtimeOnly 'com.cleanroommc:strip-latest-forge-requirements:1.0'
     runtimeOnly 'com.cleanroommc:osxnarratorblocker:1.0'
 }
@@ -38,6 +48,17 @@ jar {
             'ForceLoadAsMod': true
         )
     }
+}
+
+shadowJar {
+    archiveClassifier = 'dev-all'
+    configurations = [ project.configurations.shade ]
+    relocate 'com.cleanroommc.launcherutils', 'com.cleanroommc.assetmover.shade.launcherutils'
+    relocate 'com.cleanroommc.platformutils', 'com.cleanroommc.assetmover.shade.platformutils'
+}
+
+tasks.named('reobfJar') {
+    inputJar = tasks.named('shadowJar').flatMap { it.archiveFile }
 }
 
 idea {
