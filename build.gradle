@@ -33,7 +33,6 @@ configurations {
 
 dependencies {
     shade ('com.cleanroommc:launcher-utils:1.0.1') {
-        // Minecraft supplies Gson
         exclude group: 'com.google.code.gson'
     }
     runtimeOnly 'com.cleanroommc:strip-latest-forge-requirements:1.0'

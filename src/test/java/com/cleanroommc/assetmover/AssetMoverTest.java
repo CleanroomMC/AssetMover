@@ -172,10 +172,12 @@ class AssetMoverTest {
         FILES.put("/invalid.zip", "an error page".getBytes(StandardCharsets.UTF_8));
         List<String> messages = new CopyOnWriteArrayList<>();
         AbstractAppender appender = new AbstractAppender("asset-mover-test", null, null, true, Property.EMPTY_ARRAY) {
+
             @Override
             public void append(LogEvent event) {
                 messages.add(event.getMessage().getFormattedMessage());
             }
+
         };
         Logger logger = (Logger) AssetMover.LOGGER;
         appender.start();
@@ -196,9 +198,8 @@ class AssetMoverTest {
         assertThat(messages).anyMatch(message -> message.startsWith("Downloaded " + base + "/progress.txt (100%,"));
         assertThat(messages).anyMatch(message -> message.contains("Response is an invalid ZIP/JAR"));
         assertThat(messages).anyMatch(message -> message.contains("Could not find assets [missing.txt]"));
-        assertThat(messages).noneMatch(
-            message -> message.startsWith("Finished ") && (message.contains("/invalid.zip") || message.contains("/repo.zip"))
-        );
+        assertThat(messages).noneMatch(message -> message.startsWith("Finished ") &&
+            (message.contains("/invalid.zip") || message.contains("/repo.zip")));
         assertThat(messages).noneMatch(message -> message.startsWith("Moved assets in"));
         assertThat(messages).anyMatch(message -> message.startsWith("2 of 3 asset requests failed"));
         assertThat(pack("present.txt")).exists();

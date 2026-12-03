@@ -176,7 +176,7 @@ public final class AssetMoverHelper {
 
             if (archive) {
                 try (ZipFile ignored = new ZipFile(temp.toFile())) {
-                    // Reject invalid archives before publishing them to the cache.
+                    // Reject invalid archives before publishing them to the cache
                 } catch (ZipException e) {
                     throw new IOException("Response is an invalid ZIP/JAR (" + received + " bytes)", e);
                 }
@@ -194,7 +194,8 @@ public final class AssetMoverHelper {
             Files.deleteIfExists(temp);
         }
         AssetMover.LOGGER.info(
-            "Downloaded {} (100%, {} bytes) in {} ms", url, received, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            "Downloaded {} (100%, {} bytes) in {} ms", url, received,
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
         );
         return cached;
     }

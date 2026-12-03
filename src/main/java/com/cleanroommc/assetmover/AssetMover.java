@@ -63,7 +63,10 @@ final class AssetMover implements AssetMoverAPI {
     static final Logger LOGGER = LogManager.getLogger("AssetMover");
     static final Path CACHE = Paths.get(System.getProperty(
         "cleanroom.cache.root.global", Paths.get(System.getProperty("user.home"), ".cleanroom", "cache").toString()
-    )).toAbsolutePath().normalize().resolve("assetmover");
+    ))
+        .toAbsolutePath()
+        .normalize()
+        .resolve("assetmover");
     private static final Path GAME_DIR = (Launch.minecraftHome == null ? Paths.get(".") : Launch.minecraftHome.toPath())
         .toAbsolutePath()
         .normalize();
@@ -232,10 +235,12 @@ final class AssetMover implements AssetMoverAPI {
         );
         BlockingQueue<Request> done = new LinkedBlockingQueue<>();
         for (Request request : requests) {
-            CompletableFuture.completedFuture(null).thenCompose(ignored -> request.start()).whenComplete((result, t) -> {
-                request.failure = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
-                done.add(request);
-            });
+            CompletableFuture.completedFuture(null)
+                .thenCompose(ignored -> request.start())
+                .whenComplete((result, t) -> {
+                    request.failure = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
+                    done.add(request);
+                });
         }
         // The splash screen renders progress bars from another thread, so they are only stepped from this one
         ProgressBar bar = ProgressManager.push("AssetMover", requests.size());
@@ -487,11 +492,12 @@ final class AssetMover implements AssetMoverAPI {
             Download client = json.download(VersionJson.CLIENT);
             String sha1 = client.sha1();
             Path local = minecraft.resolve("versions").resolve(version).resolve(version + ".jar");
-            return shared(Arrays.asList("client", version), () -> {
-                return Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1)
+            return shared(
+                Arrays.asList("client", version),
+                () -> Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1)
                     ? local
-                    : AssetMoverHelper.download(client.url(), "java", true, false, "SHA-1", sha1);
-            });
+                    : AssetMoverHelper.download(client.url(), "java", true, false, "SHA-1", sha1)
+            );
         }
 
     }
