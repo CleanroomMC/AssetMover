@@ -104,6 +104,7 @@ final class AssetMover implements AssetMoverAPI {
     }
 
     private static void extract(Path archive, Map<String, String> assets, Object source) throws IOException {
+        List<String> missing = new ArrayList<>();
         try (FileSystem fs = FileSystems.newFileSystem(archive, (ClassLoader) null)) {
             Path root = fs.getPath("/");
             Path folder = singleFolder(root);
@@ -115,13 +116,16 @@ final class AssetMover implements AssetMoverAPI {
                 if (Files.exists(from)) {
                     AssetMoverHelper.copy(from, PACK.resolve(asset.getValue()));
                 } else {
-                    LOGGER.error("Could not find '{}' in {}", asset.getKey(), source);
+                    missing.add(asset.getKey());
                 }
             }
         } catch (ProviderNotFoundException e) {
             throw new IOException("Java's ZIP file system provider is unavailable while opening " + source, e);
         } catch (ZipException | ZipError e) {
             throw new IOException("Could not read ZIP/JAR from " + source + " (" + archive + ")", e);
+        }
+        if (!missing.isEmpty()) {
+            throw new IOException("Could not find assets " + missing + " in " + source);
         }
     }
 
@@ -228,28 +232,43 @@ final class AssetMover implements AssetMoverAPI {
         );
         BlockingQueue<Request> done = new LinkedBlockingQueue<>();
         for (Request request : requests) {
-            request.start().whenComplete((result, t) -> {
-                if (t != null) {
-                    LOGGER.error("Could not move assets from {}", request, t);
-                }
+            CompletableFuture.completedFuture(null).thenCompose(ignored -> request.start()).whenComplete((result, t) -> {
+                request.failure = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
                 done.add(request);
             });
         }
         // The splash screen renders progress bars from another thread, so they are only stepped from this one
         ProgressBar bar = ProgressManager.push("AssetMover", requests.size());
+        int failed = 0;
         try {
             for (int i = 1; i <= requests.size(); i++) {
                 Request request = done.take();
                 bar.step(request.toString());
-                LOGGER.info("Finished {} ({}/{})", request, i, requests.size());
+                Throwable failure = request.failure;
+                if (failure == null) {
+                    LOGGER.info("Finished {} ({}/{})", request, i, requests.size());
+                } else {
+                    failed++;
+                    LOGGER.error(
+                        "Failed to move assets from {} ({}/{}): {}", request, i, requests.size(), failure.getMessage(),
+                        failure
+                    );
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            LOGGER.warn("Interrupted while moving assets", e);
+            return;
         } finally {
             ProgressManager.pop(bar);
             executor.shutdownNow();
         }
-        LOGGER.info("Moved assets in {} ms", System.currentTimeMillis() - start);
+        long elapsed = System.currentTimeMillis() - start;
+        if (failed == 0) {
+            LOGGER.info("Moved assets in {} ms", elapsed);
+        } else {
+            LOGGER.warn("{} of {} asset requests failed in {} ms", failed, requests.size(), elapsed);
+        }
     }
 
     private <T> CompletableFuture<T> async(Callable<T> task) {
@@ -278,6 +297,7 @@ final class AssetMover implements AssetMoverAPI {
         boolean overwrite;
         @Nullable String algorithm;
         @Nullable String checksum;
+        @Nullable Throwable failure;
 
         Request() {
             requests.add(this);

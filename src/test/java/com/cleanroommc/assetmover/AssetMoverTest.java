@@ -9,6 +9,10 @@ import com.cleanroommc.assetmover.api.GitHost;
 
 import com.google.common.hash.Hashing;
 import com.sun.net.httpserver.HttpServer;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -24,8 +28,10 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
@@ -158,6 +164,51 @@ class AssetMoverTest {
         third.run();
         assertThat(read("cache/second.txt")).isEqualTo("updated");
         assertThat(HITS.get("/cached.txt")).hasValue(2);
+    }
+
+    @Test
+    void reportsDownloadProgressAndArchiveFailures() {
+        FILES.put("/progress.txt", new byte[65536]);
+        FILES.put("/invalid.zip", "an error page".getBytes(StandardCharsets.UTF_8));
+        List<String> messages = new CopyOnWriteArrayList<>();
+        AbstractAppender appender = new AbstractAppender("asset-mover-test", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                messages.add(event.getMessage().getFormattedMessage());
+            }
+        };
+        Logger logger = (Logger) AssetMover.LOGGER;
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            AssetMover mover = new AssetMover();
+            mover.fromUrlFile(base + "/progress.txt", "progress.txt");
+            mover.fromUrl(base + "/invalid.zip").move("invalid.txt");
+            mover.fromUrl(base + "/repo.zip").move("missing.txt").moveAs("a.txt", "present.txt");
+            mover.run();
+        } finally {
+            logger.removeAppender(appender);
+            appender.stop();
+        }
+
+        assertThat(messages).anyMatch(message -> message.equals("Downloading " + base + "/progress.txt (0%)"));
+        assertThat(messages).anyMatch(message -> message.matches("Downloading .*?/progress\\.txt \\([1-9][0-9]%\\)"));
+        assertThat(messages).anyMatch(message -> message.startsWith("Downloaded " + base + "/progress.txt (100%,"));
+        assertThat(messages).anyMatch(message -> message.contains("Response is an invalid ZIP/JAR"));
+        assertThat(messages).anyMatch(message -> message.contains("Could not find assets [missing.txt]"));
+        assertThat(messages).noneMatch(
+            message -> message.startsWith("Finished ") && (message.contains("/invalid.zip") || message.contains("/repo.zip"))
+        );
+        assertThat(messages).noneMatch(message -> message.startsWith("Moved assets in"));
+        assertThat(messages).anyMatch(message -> message.startsWith("2 of 3 asset requests failed"));
+        assertThat(pack("present.txt")).exists();
+
+        FILES.put("/invalid.zip", zip("invalid.txt", "valid"));
+        AssetMover retry = new AssetMover();
+        retry.fromUrl(base + "/invalid.zip").move("invalid.txt");
+        retry.run();
+        assertThat(pack("invalid.txt")).exists();
+        assertThat(HITS.get("/invalid.zip")).hasValue(2);
     }
 
     @Test
