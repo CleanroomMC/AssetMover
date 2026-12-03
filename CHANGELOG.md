@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.1.0 - 2026-12-03
+
+### Feature
+
+- Log asset download progress *[commit by [@Rongmario](https://github.com/Rongmario) in [2154753](https://github.com/CleanroomMC/AssetMover/commit/215475357e73f1c2fe06f4f9b2784e9533d6e399)]*
+- Resolve vanilla assets through launcher-utils 1.0.1 *[commit by [@Rongmario](https://github.com/Rongmario) in [013d78d](https://github.com/CleanroomMC/AssetMover/commit/013d78d53025e4291d1bfaf0728f5d15f19f7008)]*
+
+### Bug Fix
+
+- Report failed asset requests as failures *[commit by [@Rongmario](https://github.com/Rongmario) in [e350c82](https://github.com/CleanroomMC/AssetMover/commit/e350c8244317288b974334acd5364500f90e47d4)]*
+- Report invalid archive downloads clearly *[commit by [@Rongmario](https://github.com/Rongmario) in [5ca3029](https://github.com/CleanroomMC/AssetMover/commit/5ca30296b8bac8138a162b77818ed3605f041d18)]*
+
+### Refactor
+
+- Move AssetMover caches under Cleanroom *[commit by [@Rongmario](https://github.com/Rongmario) in [c9ecd25](https://github.com/CleanroomMC/AssetMover/commit/c9ecd253f2ea9f6d907f61161287fe286bf40161)]*
+
+**Full Changelog**: https://github.com/CleanroomMC/AssetMover/compare/3.0.1...3.1.0
+
 ## 3.0.1 - 2026-10-31
 
 ### Bug Fix
