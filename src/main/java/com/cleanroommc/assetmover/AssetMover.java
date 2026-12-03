@@ -19,7 +19,9 @@ import com.cleanroommc.launcherutils.version.AssetIndexInfo;
 import com.cleanroommc.launcherutils.version.Download;
 import com.cleanroommc.launcherutils.version.VersionJson;
 
+import com.google.common.hash.Hashing;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
+import org.apache.commons.io.FileUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jspecify.annotations.Nullable;
@@ -29,12 +31,12 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.ProgressManager;
 import net.minecraftforge.fml.common.ProgressManager.ProgressBar;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.ProviderNotFoundException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,9 +61,15 @@ import java.util.zip.ZipException;
 final class AssetMover implements AssetMoverAPI {
 
     static final Logger LOGGER = LogManager.getLogger("AssetMover");
-    static final Path PACK = (Launch.minecraftHome == null ? new File(".") : Launch.minecraftHome)
-        .toPath()
-        .resolve("assetmover");
+    static final Path CACHE = Paths.get(System.getProperty(
+        "cleanroom.cache.root.global", Paths.get(System.getProperty("user.home"), ".cleanroom", "cache").toString()
+    )).toAbsolutePath().normalize().resolve("assetmover");
+    private static final Path GAME_DIR = (Launch.minecraftHome == null ? Paths.get(".") : Launch.minecraftHome.toPath())
+        .toAbsolutePath()
+        .normalize();
+    static final Path PACK = CACHE.resolve("packs")
+        .resolve(Hashing.sha256().hashUnencodedChars(GAME_DIR.toString()).toString());
+    private static final Path LEGACY_PACK = GAME_DIR.resolve("assetmover");
 
     private static final String MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2";
     private static final int THREADS = Integer.getInteger(
@@ -200,6 +208,17 @@ final class AssetMover implements AssetMoverAPI {
     }
 
     void run() {
+        if (Files.isDirectory(LEGACY_PACK) && !PACK.startsWith(LEGACY_PACK)) {
+            try {
+                if (Files.exists(PACK)) {
+                    FileUtils.deleteDirectory(LEGACY_PACK.toFile());
+                } else {
+                    FileUtils.moveDirectory(LEGACY_PACK.toFile(), PACK.toFile());
+                }
+            } catch (IOException e) {
+                LOGGER.warn("Could not move the old AssetMover pack from {} to the global cache", LEGACY_PACK, e);
+            }
+        }
         if (requests.isEmpty()) {
             return;
         }
@@ -247,7 +266,7 @@ final class AssetMover implements AssetMoverAPI {
     }
 
     /**
-     * Runs {@code task} once per {@code key}, so requests sharing a source share its download.
+     * Runs {@code task} once per {@code key} during a batch.
      */
     @SuppressWarnings("unchecked")
     private <T> CompletableFuture<T> shared(List<?> key, Callable<T> task) {
@@ -353,8 +372,10 @@ final class AssetMover implements AssetMoverAPI {
 
         @Override
         CompletableFuture<?> start(Map<String, String> pending) {
-            return shared(source, () -> AssetMoverHelper.download(url.call(), type, true)).thenCompose(file -> async(() -> {
-                AssetMoverHelper.verify(file, algorithm, checksum);
+            return shared(
+                Arrays.asList(source, overwrite, algorithm, checksum),
+                () -> AssetMoverHelper.download(url.call(), type, true, overwrite, algorithm, checksum)
+            ).thenCompose(file -> async(() -> {
                 extract(file, pending, this);
                 return null;
             }));
@@ -438,8 +459,7 @@ final class AssetMover implements AssetMoverAPI {
             Path local = minecraft.resolve("assets").resolve("objects").resolve(object.path());
             Path file = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", hash)
                 ? local
-                : AssetMoverHelper.download(object.url(), "java");
-            AssetMoverHelper.verify(file, "SHA-1", hash);
+                : AssetMoverHelper.download(object.url(), "java", false, false, "SHA-1", hash);
             AssetMoverHelper.copy(file, destination);
         }
 
@@ -448,9 +468,9 @@ final class AssetMover implements AssetMoverAPI {
             String sha1 = client.sha1();
             Path local = minecraft.resolve("versions").resolve(version).resolve(version + ".jar");
             return shared(Arrays.asList("client", version), () -> {
-                Path jar = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1) ? local : AssetMoverHelper.download(client.url(), "java", true);
-                AssetMoverHelper.verify(jar, "SHA-1", sha1);
-                return jar;
+                return Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1)
+                    ? local
+                    : AssetMoverHelper.download(client.url(), "java", true, false, "SHA-1", sha1);
             });
         }
 
@@ -495,8 +515,7 @@ final class AssetMover implements AssetMoverAPI {
                 return CompletableFuture.completedFuture(null);
             }
             return async(() -> {
-                Path file = AssetMoverHelper.download(url, "url");
-                AssetMoverHelper.verify(file, algorithm, checksum);
+                Path file = AssetMoverHelper.download(url, "url", false, overwrite, algorithm, checksum);
                 AssetMoverHelper.copy(file, to);
                 return null;
             });

@@ -8,6 +8,7 @@ package com.cleanroommc.assetmover;
 import com.cleanroommc.assetmover.api.GitHost;
 import com.cleanroommc.launcherutils.LauncherGson;
 
+import com.google.common.hash.Hashing;
 import com.google.common.io.BaseEncoding;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -24,6 +25,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -121,14 +123,28 @@ public final class AssetMoverHelper {
         }
     }
 
-    static Path download(String url, String source) throws IOException {
-        return download(url, source, false);
-    }
+    static Path download(
+        String url, String source, boolean archive, boolean refresh, @Nullable String algorithm,
+        @Nullable String checksum
+    ) throws IOException {
+        String key = Hashing.sha256().hashUnencodedChars(url + "\n" + algorithm + "\n" + checksum).toString();
+        Path directory = AssetMover.CACHE.resolve("downloads");
+        String suffix = archive ? ".zip" : ".bin";
+        Path cached = directory.resolve(key + suffix);
+        if (!refresh && Files.isRegularFile(cached) && (checksum == null || matches(cached, algorithm, checksum))) {
+            if (!archive) {
+                return cached;
+            }
+            try (ZipFile ignored = new ZipFile(cached.toFile())) {
+                return cached;
+            } catch (ZipException e) {
+                AssetMover.LOGGER.warn("Cached ZIP/JAR for {} is invalid and will be downloaded again", url);
+            }
+        }
 
-    static Path download(String url, String source, boolean archive) throws IOException {
         HttpURLConnection connection = connection(url, source);
-        Path temp = Files.createTempFile("assetmover", archive ? ".zip" : null);
-        temp.toFile().deleteOnExit();
+        Files.createDirectories(directory);
+        Path temp = Files.createTempFile(directory, "download-", suffix);
         long start = System.nanoTime();
         long received = 0;
         AssetMover.LOGGER.info("Downloading {} (0%)", url);
@@ -165,21 +181,33 @@ public final class AssetMoverHelper {
                     throw new IOException("Response is an invalid ZIP/JAR (" + received + " bytes)", e);
                 }
             }
+            verify(temp, algorithm, checksum);
+            try {
+                Files.move(temp, cached, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, cached, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             throw new IOException("Could not download " + url + ": " + e.getMessage(), e);
         } finally {
             connection.disconnect();
+            Files.deleteIfExists(temp);
         }
         AssetMover.LOGGER.info(
             "Downloaded {} (100%, {} bytes) in {} ms", url, received, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
         );
-        return temp;
+        return cached;
     }
 
     static boolean matches(Path file, String algorithm, String checksum) throws IOException {
-        try {
-            byte[] hash = MessageDigest.getInstance(algorithm).digest(Files.readAllBytes(file));
-            return BaseEncoding.base16().lowerCase().encode(hash).equalsIgnoreCase(checksum);
+        try (InputStream in = Files.newInputStream(file)) {
+            MessageDigest digest = MessageDigest.getInstance(algorithm);
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+            return BaseEncoding.base16().lowerCase().encode(digest.digest()).equalsIgnoreCase(checksum);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalArgumentException("Unknown hash algorithm " + algorithm, e);
         }

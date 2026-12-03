@@ -12,7 +12,7 @@ import java.util.Map;
  * A queued request against one source (a Minecraft version, a mod jar, a maven artifact, an archive...).
  * <p>The request is queued the moment it is created, there is nothing to submit. Adding no assets to it simply
  * makes it a no-op, and its source is never downloaded.</p>
- * <p>All destinations are relative to {@code /assetmover}, which is a hidden resource pack.
+ * <p>All destinations are relative to the current instance's hidden AssetMover resource pack.
  */
 public interface AssetRequest {
 

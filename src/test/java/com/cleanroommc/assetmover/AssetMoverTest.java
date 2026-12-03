@@ -42,10 +42,14 @@ class AssetMoverTest {
 
     private static HttpServer server;
     private static String base;
+    private static String previousCacheRoot;
 
     @BeforeAll
     static void serve() throws IOException {
         Launch.minecraftHome = home.toFile();
+        previousCacheRoot = System.setProperty("cleanroom.cache.root.global", home.resolve("global-cache").toString());
+        Path legacy = Files.createDirectories(home.resolve("assetmover"));
+        Files.write(legacy.resolve("legacy.txt"), "legacy".getBytes(StandardCharsets.UTF_8));
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
@@ -77,6 +81,11 @@ class AssetMoverTest {
     @AfterAll
     static void stop() {
         server.stop(0);
+        if (previousCacheRoot == null) {
+            System.clearProperty("cleanroom.cache.root.global");
+        } else {
+            System.setProperty("cleanroom.cache.root.global", previousCacheRoot);
+        }
     }
 
     private static Path pack(String path) {
@@ -119,6 +128,36 @@ class AssetMoverTest {
         assertThat(pack("shared/x.txt")).exists();
         assertThat(pack("shared/y.txt")).exists();
         assertThat(HITS.get("/shared.zip")).hasValue(1);
+    }
+
+    @Test
+    void migratesTheOldInstancePack() throws IOException {
+        new AssetMover().run();
+        assertThat(home.resolve("assetmover")).doesNotExist();
+        assertThat(AssetMover.CACHE).isEqualTo(home.resolve("global-cache/assetmover"));
+        assertThat(AssetMover.PACK.startsWith(AssetMover.CACHE)).isTrue();
+        assertThat(read("legacy.txt")).isEqualTo("legacy");
+    }
+
+    @Test
+    void reusesDownloadsAcrossBatches() throws IOException {
+        FILES.put("/cached.txt", "cached".getBytes(StandardCharsets.UTF_8));
+        AssetMover first = new AssetMover();
+        first.fromUrlFile(base + "/cached.txt", "cache/first.txt");
+        first.run();
+
+        FILES.put("/cached.txt", "updated".getBytes(StandardCharsets.UTF_8));
+        AssetMover second = new AssetMover();
+        second.fromUrlFile(base + "/cached.txt", "cache/second.txt");
+        second.run();
+        assertThat(read("cache/second.txt")).isEqualTo("cached");
+        assertThat(HITS.get("/cached.txt")).hasValue(1);
+
+        AssetMover third = new AssetMover();
+        third.fromUrlFile(base + "/cached.txt", "cache/second.txt").overwrite();
+        third.run();
+        assertThat(read("cache/second.txt")).isEqualTo("updated");
+        assertThat(HITS.get("/cached.txt")).hasValue(2);
     }
 
     @Test

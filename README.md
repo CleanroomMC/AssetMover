@@ -5,7 +5,7 @@
 ### Features:
 
 1. Downloading assets from Minecraft (Java and Bedrock), CurseForge, Modrinth, GitHub, Maven repositories and URLs.
-2. Locating these in `.minecraft/assetmover` folder resource pack that is hidden in-game.
+2. Sharing downloads across instances in `~/.cleanroom/cache/assetmover`, with a separate hidden resource pack for each instance. Set `cleanroom.cache.root.global` to override `~/.cleanroom/cache`.
 3. Dev environment compatibility.
 
 ### For Developers:
