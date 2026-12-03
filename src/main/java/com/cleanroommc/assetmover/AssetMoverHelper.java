@@ -18,6 +18,7 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.Reader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -109,7 +110,7 @@ public final class AssetMoverHelper {
     }
 
     static <T> T json(String url, String source, Class<T> type) throws IOException {
-        try (Reader reader = new InputStreamReader(open(url, source), StandardCharsets.UTF_8)) {
+        try (Reader reader = new InputStreamReader(connection(url, source).getInputStream(), StandardCharsets.UTF_8)) {
             return LauncherGson.read(reader, type);
         }
     }
@@ -125,14 +126,38 @@ public final class AssetMoverHelper {
     }
 
     static Path download(String url, String source, boolean archive) throws IOException {
-        long start = System.currentTimeMillis();
+        HttpURLConnection connection = connection(url, source);
         Path temp = Files.createTempFile("assetmover", archive ? ".zip" : null);
         temp.toFile().deleteOnExit();
+        long start = System.nanoTime();
+        long received = 0;
+        AssetMover.LOGGER.info("Downloading {} (0%)", url);
         try {
-            long received;
-            try (InputStream in = open(url, source)) {
-                received = Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+            try (InputStream in = connection.getInputStream(); OutputStream out = Files.newOutputStream(temp)) {
+                long length = connection.getContentLengthLong();
+                int lastPercent = 0;
+                long lastUpdate = start;
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                    received += read;
+                    if (length > 0) {
+                        int percent = (int) (100.0 * received / length);
+                        if (percent >= lastPercent + 10 && percent < 100) {
+                            AssetMover.LOGGER.info("Downloading {} ({}%)", url, percent);
+                            lastPercent = percent;
+                        }
+                    } else if (System.nanoTime() - lastUpdate >= TimeUnit.SECONDS.toNanos(5)) {
+                        AssetMover.LOGGER.info("Downloading {} ({} bytes received)", url, received);
+                        lastUpdate = System.nanoTime();
+                    }
+                }
+                if (length >= 0 && received != length) {
+                    throw new IOException("Expected " + length + " bytes but received " + received);
+                }
             }
+
             if (archive) {
                 try (ZipFile ignored = new ZipFile(temp.toFile())) {
                     // Reject invalid archives before publishing them to the cache.
@@ -142,8 +167,12 @@ public final class AssetMoverHelper {
             }
         } catch (IOException e) {
             throw new IOException("Could not download " + url + ": " + e.getMessage(), e);
+        } finally {
+            connection.disconnect();
         }
-        AssetMover.LOGGER.info("Downloaded {} in {} ms", url, System.currentTimeMillis() - start);
+        AssetMover.LOGGER.info(
+            "Downloaded {} (100%, {} bytes) in {} ms", url, received, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+        );
         return temp;
     }
 
@@ -185,7 +214,7 @@ public final class AssetMoverHelper {
     /**
      * Connect and read timeouts come from {@code cleanroom.asset-mover.<source>.timeout}, in seconds.
      */
-    private static InputStream open(String url, String source) throws IOException {
+    private static HttpURLConnection connection(String url, String source) throws IOException {
         int timeout = (int) TimeUnit.SECONDS.toMillis(Integer.getInteger(
             "cleanroom.asset-mover." + source + ".timeout", DEFAULT_TIMEOUT_SECONDS
         ));
@@ -193,7 +222,7 @@ public final class AssetMoverHelper {
         connection.setConnectTimeout(timeout);
         connection.setReadTimeout(timeout);
         connection.setRequestProperty("User-Agent", USER_AGENT);
-        return connection.getInputStream();
+        return connection;
     }
 
 }
