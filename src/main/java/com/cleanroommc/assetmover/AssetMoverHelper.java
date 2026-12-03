@@ -29,6 +29,8 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipException;
+import java.util.zip.ZipFile;
 
 @ApiStatus.Internal
 public final class AssetMoverHelper {
@@ -119,14 +121,30 @@ public final class AssetMoverHelper {
     }
 
     static Path download(String url, String source) throws IOException {
+        return download(url, source, false);
+    }
+
+    static Path download(String url, String source, boolean archive) throws IOException {
         long start = System.currentTimeMillis();
-        Path file = Files.createTempFile("assetmover", null);
-        file.toFile().deleteOnExit();
-        try (InputStream in = open(url, source)) {
-            Files.copy(in, file, StandardCopyOption.REPLACE_EXISTING);
+        Path temp = Files.createTempFile("assetmover", archive ? ".zip" : null);
+        temp.toFile().deleteOnExit();
+        try {
+            long received;
+            try (InputStream in = open(url, source)) {
+                received = Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (archive) {
+                try (ZipFile ignored = new ZipFile(temp.toFile())) {
+                    // Reject invalid archives before publishing them to the cache.
+                } catch (ZipException e) {
+                    throw new IOException("Response is an invalid ZIP/JAR (" + received + " bytes)", e);
+                }
+            }
+        } catch (IOException e) {
+            throw new IOException("Could not download " + url + ": " + e.getMessage(), e);
         }
         AssetMover.LOGGER.info("Downloaded {} in {} ms", url, System.currentTimeMillis() - start);
-        return file;
+        return temp;
     }
 
     static boolean matches(Path file, String algorithm, String checksum) throws IOException {

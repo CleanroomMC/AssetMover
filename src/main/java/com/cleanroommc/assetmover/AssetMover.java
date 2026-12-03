@@ -35,6 +35,7 @@ import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.ProviderNotFoundException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -52,6 +53,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.zip.ZipError;
+import java.util.zip.ZipException;
 
 final class AssetMover implements AssetMoverAPI {
 
@@ -107,6 +110,10 @@ final class AssetMover implements AssetMoverAPI {
                     LOGGER.error("Could not find '{}' in {}", asset.getKey(), source);
                 }
             }
+        } catch (ProviderNotFoundException e) {
+            throw new IOException("Java's ZIP file system provider is unavailable while opening " + source, e);
+        } catch (ZipException | ZipError e) {
+            throw new IOException("Could not read ZIP/JAR from " + source + " (" + archive + ")", e);
         }
     }
 
@@ -346,7 +353,7 @@ final class AssetMover implements AssetMoverAPI {
 
         @Override
         CompletableFuture<?> start(Map<String, String> pending) {
-            return shared(source, () -> AssetMoverHelper.download(url.call(), type)).thenCompose(file -> async(() -> {
+            return shared(source, () -> AssetMoverHelper.download(url.call(), type, true)).thenCompose(file -> async(() -> {
                 AssetMoverHelper.verify(file, algorithm, checksum);
                 extract(file, pending, this);
                 return null;
@@ -441,7 +448,7 @@ final class AssetMover implements AssetMoverAPI {
             String sha1 = client.sha1();
             Path local = minecraft.resolve("versions").resolve(version).resolve(version + ".jar");
             return shared(Arrays.asList("client", version), () -> {
-                Path jar = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1) ? local : AssetMoverHelper.download(client.url(), "java");
+                Path jar = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1) ? local : AssetMoverHelper.download(client.url(), "java", true);
                 AssetMoverHelper.verify(jar, "SHA-1", sha1);
                 return jar;
             });
