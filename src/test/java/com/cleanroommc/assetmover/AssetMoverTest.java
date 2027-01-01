@@ -168,6 +168,13 @@ class AssetMoverTest {
 
     @Test
     void reportsDownloadProgressAndArchiveFailures() {
+        FILES.put("/quiet.txt", new byte[32]);
+        FILES.put("/quiet.zip", zip("texture.png", "texture"));
+        AssetMover first = new AssetMover();
+        first.fromUrlFile(base + "/quiet.txt", "quiet.txt");
+        first.fromUrl(base + "/quiet.zip").move("texture.png");
+        first.run();
+
         FILES.put("/progress.txt", new byte[65536]);
         FILES.put("/invalid.zip", "an error page".getBytes(StandardCharsets.UTF_8));
         List<String> messages = new CopyOnWriteArrayList<>();
@@ -183,7 +190,16 @@ class AssetMoverTest {
         appender.start();
         logger.addAppender(appender);
         try {
+            AssetMover cached = new AssetMover();
+            cached.fromUrlFile(base + "/quiet.txt", "quiet.txt");
+            cached.fromUrl(base + "/quiet.zip").moveAs("texture.png", "restored.png");
+            cached.run();
+            assertThat(pack("restored.png")).exists();
+            assertThat(messages).isEmpty();
+
             AssetMover mover = new AssetMover();
+            mover.fromUrlFile(base + "/quiet.txt", "quiet.txt");
+            mover.fromUrl(base + "/quiet.zip").move("texture.png");
             mover.fromUrlFile(base + "/progress.txt", "progress.txt");
             mover.fromUrl(base + "/invalid.zip").move("invalid.txt");
             mover.fromUrl(base + "/repo.zip").move("missing.txt").moveAs("a.txt", "present.txt");
@@ -193,6 +209,8 @@ class AssetMoverTest {
             appender.stop();
         }
 
+        assertThat(messages).anyMatch(message -> message.startsWith("Finished " + base + "/progress.txt"));
+        assertThat(messages).noneMatch(message -> message.contains("/quiet"));
         assertThat(messages).anyMatch(message -> message.equals("Downloading " + base + "/progress.txt (0%)"));
         assertThat(messages).anyMatch(message -> message.matches("Downloading .*?/progress\\.txt \\([1-9][0-9]%\\)"));
         assertThat(messages).anyMatch(message -> message.startsWith("Downloaded " + base + "/progress.txt (100%,"));

@@ -125,7 +125,7 @@ public final class AssetMoverHelper {
 
     static Path download(
         String url, String source, boolean archive, boolean refresh, @Nullable String algorithm,
-        @Nullable String checksum
+        @Nullable String checksum, Runnable onDownload
     ) throws IOException {
         String key = Hashing.sha256().hashUnencodedChars(url + "\n" + algorithm + "\n" + checksum).toString();
         Path directory = AssetMover.CACHE.resolve("downloads");
@@ -142,6 +142,7 @@ public final class AssetMoverHelper {
             }
         }
 
+        onDownload.run();
         HttpURLConnection connection = connection(url, source);
         Files.createDirectories(directory);
         Path temp = Files.createTempFile(directory, "download-", suffix);

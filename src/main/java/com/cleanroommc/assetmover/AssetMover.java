@@ -46,6 +46,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -85,6 +86,7 @@ final class AssetMover implements AssetMoverAPI {
 
     private final List<Request> requests = new ArrayList<>();
     private final Map<List<?>, CompletableFuture<?>> shared = new ConcurrentHashMap<>();
+    private final BlockingQueue<Optional<Request>> progress = new LinkedBlockingQueue<>();
 
     private ExecutorService executor;
 
@@ -228,6 +230,7 @@ final class AssetMover implements AssetMoverAPI {
                 LOGGER.warn("Could not move the old AssetMover pack from {} to the global cache", LEGACY_PACK, e);
             }
         }
+        requests.removeIf(Request::isCached);
         if (requests.isEmpty()) {
             return;
         }
@@ -235,31 +238,40 @@ final class AssetMover implements AssetMoverAPI {
         executor = Executors.newFixedThreadPool(
             THREADS, new ThreadFactoryBuilder().setNameFormat("AssetMover #%d").setDaemon(true).build()
         );
-        BlockingQueue<Request> done = new LinkedBlockingQueue<>();
         for (Request request : requests) {
             CompletableFuture.completedFuture(null)
                 .thenCompose(ignored -> request.start())
                 .whenComplete((result, t) -> {
                     request.failure = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
-                    done.add(request);
+                    progress.add(Optional.of(request));
                 });
         }
-        // The splash screen renders progress bars from another thread, so they are only stepped from this one
-        ProgressBar bar = ProgressManager.push("AssetMover", requests.size());
+        ProgressBar bar = null;
         int failed = 0;
         try {
-            for (int i = 1; i <= requests.size(); i++) {
-                Request request = done.take();
-                bar.step(request.toString());
+            for (int i = 0; i < requests.size();) {
+                Optional<Request> update = progress.take();
+                // Workers signal the first cache miss to make sure the loading thread touches progress bars
+                if (!update.isPresent()) {
+                    if (bar == null) {
+                        bar = ProgressManager.push("AssetMover", requests.size() - i);
+                    }
+                    continue;
+                }
+                Request request = update.get();
+                i++;
+                if (bar != null) {
+                    bar.step(request.toString());
+                }
                 Throwable failure = request.failure;
-                if (failure == null) {
-                    LOGGER.info("Finished {} ({}/{})", request, i, requests.size());
-                } else {
+                if (failure != null) {
                     failed++;
                     LOGGER.error(
                         "Failed to move assets from {} ({}/{}): {}", request, i, requests.size(), failure.getMessage(),
                         failure
                     );
+                } else if (request.downloaded) {
+                    LOGGER.info("Finished {} ({}/{})", request, i, requests.size());
                 }
             }
         } catch (InterruptedException e) {
@@ -267,14 +279,16 @@ final class AssetMover implements AssetMoverAPI {
             LOGGER.warn("Interrupted while moving assets", e);
             return;
         } finally {
-            ProgressManager.pop(bar);
+            if (bar != null) {
+                ProgressManager.pop(bar);
+            }
             executor.shutdownNow();
         }
         long elapsed = System.currentTimeMillis() - start;
-        if (failed == 0) {
-            LOGGER.info("Moved assets in {} ms", elapsed);
-        } else {
+        if (failed > 0) {
             LOGGER.warn("{} of {} asset requests failed in {} ms", failed, requests.size(), elapsed);
+        } else if (bar != null) {
+            LOGGER.info("Moved assets in {} ms", elapsed);
         }
     }
 
@@ -302,6 +316,7 @@ final class AssetMover implements AssetMoverAPI {
     private abstract class Request {
 
         boolean overwrite;
+        boolean downloaded;
         @Nullable String algorithm;
         @Nullable String checksum;
         @Nullable Throwable failure;
@@ -310,7 +325,16 @@ final class AssetMover implements AssetMoverAPI {
             requests.add(this);
         }
 
+        abstract boolean isCached();
+
         abstract CompletableFuture<?> start();
+
+        synchronized void onDownload() {
+            if (!downloaded) {
+                downloaded = true;
+                progress.add(Optional.empty());
+            }
+        }
 
         void setChecksum(String algorithm, String checksum) {
             this.algorithm = algorithm;
@@ -364,17 +388,12 @@ final class AssetMover implements AssetMoverAPI {
         }
 
         @Override
-        final CompletableFuture<?> start() {
-            Map<String, String> pending = new LinkedHashMap<>();
-            assets.forEach((source, destination) -> {
-                if (overwrite || !Files.exists(PACK.resolve(destination))) {
-                    pending.put(source, destination);
-                }
-            });
-            return pending.isEmpty() ? CompletableFuture.completedFuture(null) : start(pending);
+        final boolean isCached() {
+            if (!overwrite) {
+                assets.values().removeIf(destination -> Files.exists(PACK.resolve(destination)));
+            }
+            return assets.isEmpty();
         }
-
-        abstract CompletableFuture<?> start(Map<String, String> pending);
 
     }
 
@@ -398,12 +417,12 @@ final class AssetMover implements AssetMoverAPI {
         }
 
         @Override
-        CompletableFuture<?> start(Map<String, String> pending) {
+        CompletableFuture<?> start() {
             return shared(
                 Arrays.asList(source, overwrite, algorithm, checksum),
-                () -> AssetMoverHelper.download(url.call(), type, true, overwrite, algorithm, checksum)
+                () -> AssetMoverHelper.download(url.call(), type, true, overwrite, algorithm, checksum, this::onDownload)
             ).thenCompose(file -> async(() -> {
-                extract(file, pending, this);
+                extract(file, assets, this);
                 return null;
             }));
         }
@@ -425,11 +444,11 @@ final class AssetMover implements AssetMoverAPI {
         }
 
         @Override
-        CompletableFuture<?> start(Map<String, String> pending) {
+        CompletableFuture<?> start() {
             return versionJson().thenCompose(json -> assetIndex(json).thenCompose(index -> {
                 List<CompletableFuture<?>> tasks = new ArrayList<>();
                 Map<String, String> fromJar = new LinkedHashMap<>();
-                pending.forEach((source, destination) -> {
+                assets.forEach((source, destination) -> {
                     AssetIndex.AssetObject object = index.objects().get(source);
                     if (object == null && source.startsWith("assets/")) {
                         object = index.objects().get(source.substring("assets/".length()));
@@ -486,7 +505,7 @@ final class AssetMover implements AssetMoverAPI {
             Path local = minecraft.resolve("assets").resolve("objects").resolve(object.path());
             Path file = Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", hash)
                 ? local
-                : AssetMoverHelper.download(object.url(), "java", false, false, "SHA-1", hash);
+                : AssetMoverHelper.download(object.url(), "java", false, false, "SHA-1", hash, this::onDownload);
             AssetMoverHelper.copy(file, destination);
         }
 
@@ -498,7 +517,7 @@ final class AssetMover implements AssetMoverAPI {
                 Arrays.asList("client", version),
                 () -> Files.exists(local) && AssetMoverHelper.matches(local, "SHA-1", sha1)
                     ? local
-                    : AssetMoverHelper.download(client.url(), "java", true, false, "SHA-1", sha1)
+                    : AssetMoverHelper.download(client.url(), "java", true, false, "SHA-1", sha1, this::onDownload)
             );
         }
 
@@ -537,13 +556,17 @@ final class AssetMover implements AssetMoverAPI {
         }
 
         @Override
+        boolean isCached() {
+            return !overwrite && Files.exists(PACK.resolve(destination));
+        }
+
+        @Override
         CompletableFuture<?> start() {
             Path to = PACK.resolve(destination);
-            if (!overwrite && Files.exists(to)) {
-                return CompletableFuture.completedFuture(null);
-            }
             return async(() -> {
-                Path file = AssetMoverHelper.download(url, "url", false, overwrite, algorithm, checksum);
+                Path file = AssetMoverHelper.download(
+                    url, "url", false, overwrite, algorithm, checksum, this::onDownload
+                );
                 AssetMoverHelper.copy(file, to);
                 return null;
             });
