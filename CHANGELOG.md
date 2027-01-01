@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.1 - 2027-01-01
+
+### Bug Fix
+
+- Suppress download progress and completion logs for cached assets *[commit by [@Rongmario](https://github.com/Rongmario) in [c0a68d3](https://github.com/CleanroomMC/AssetMover/commit/c0a68d391727351ae7cf479c25436c3d195308ff)]*
+- Defer client asset loading until all mods finish construction *[commit by [@Rongmario](https://github.com/Rongmario) in [d09075d](https://github.com/CleanroomMC/AssetMover/commit/d09075dd0a9f1bca4e6068dfc2a88959c9fcc523)]*
+
+**Full Changelog**: https://github.com/CleanroomMC/AssetMover/compare/3.1.0...3.1.1
+
 ## 3.1.0 - 2026-12-03
 
 ### Feature
