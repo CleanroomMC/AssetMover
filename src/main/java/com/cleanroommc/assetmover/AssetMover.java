@@ -420,7 +420,10 @@ final class AssetMover implements AssetMoverAPI {
         CompletableFuture<?> start() {
             return shared(
                 Arrays.asList(source, overwrite, algorithm, checksum),
-                () -> AssetMoverHelper.download(url.call(), type, true, overwrite, algorithm, checksum, this::onDownload)
+                () -> AssetMoverHelper.download(
+                    url.call(), type, true, overwrite, algorithm, checksum,
+                    this::onDownload
+                )
             ).thenCompose(file -> async(() -> {
                 extract(file, assets, this);
                 return null;
