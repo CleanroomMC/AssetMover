@@ -46,9 +46,8 @@ public abstract class MoveAssetEvent extends Event {
     }
 
     /**
-     * Fired on the client right before resource packs are queried for the first time, which is between mod
-     * {@link net.minecraftforge.fml.common.LoaderState#CONSTRUCTING construction} and
-     * {@link net.minecraftforge.fml.common.LoaderState#PREINITIALIZATION pre-initialization}.
+     * Fired on the first client resource pack scan after mod construction, before Forge dispatches
+     * {@link net.minecraftforge.fml.common.event.FMLPreInitializationEvent}.
      */
     public static class Client extends MoveAssetEvent {
 

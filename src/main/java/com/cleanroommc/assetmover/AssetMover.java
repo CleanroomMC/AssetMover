@@ -28,6 +28,8 @@ import org.jspecify.annotations.Nullable;
 
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.Loader;
+import net.minecraftforge.fml.common.LoaderState;
 import net.minecraftforge.fml.common.ProgressManager;
 import net.minecraftforge.fml.common.ProgressManager.ProgressBar;
 
@@ -87,10 +89,10 @@ final class AssetMover implements AssetMoverAPI {
     private ExecutorService executor;
 
     /**
-     * Only the first call does anything.
+     * Custom Loading Screen refreshes packs before all mods have registered their listeners.
      */
     static void moveClientAssets() {
-        if (movedClientAssets) {
+        if (movedClientAssets || !Loader.instance().hasReachedState(LoaderState.PREINITIALIZATION)) {
             return;
         }
         movedClientAssets = true;
